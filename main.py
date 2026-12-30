@@ -17,34 +17,98 @@ except ImportError:
     plt = None
 
 
+TREATMENT_CENTRE = "Treatment Centre"
+REQUIRED_COLUMNS = (
+    "venue", "visitor_flow", "food_supply_kg", "waste_rate", "x", "y"
+)
+
+
 def read_config(config_path):
     """Read model and cost assumptions from a JSON configuration file."""
     with open(config_path, mode="r", encoding="utf-8") as file:
         return json.load(file)
 
 
+def parse_number(row, column, line_number, minimum=None, maximum=None):
+    """Read one numeric CSV value and explain clearly what is wrong with it."""
+    text = (row[column] or "").strip()
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError(
+            f"venues.csv line {line_number}: '{column}' must be a number, got '{text}'"
+        ) from None
+
+    if not math.isfinite(value):
+        raise ValueError(f"venues.csv line {line_number}: '{column}' must be finite")
+    if minimum is not None and value < minimum:
+        raise ValueError(
+            f"venues.csv line {line_number}: '{column}' must be at least {minimum}, got {text}"
+        )
+    if maximum is not None and value > maximum:
+        raise ValueError(
+            f"venues.csv line {line_number}: '{column}' must be at most {maximum}, got {text}"
+        )
+    return value
+
+
 def read_venues(csv_path):
     """
-    Read venue data from a CSV file.
+    Read and check venue data from a CSV file.
+
+    Food waste is food supply x waste rate, unless measured_waste_kg is filled
+    in. The treatment centre is always returned first; the other venues keep
+    their order in the file, which is also the baseline collection order.
     """
     venues = []
 
     with open(csv_path, mode="r", encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
 
-        for row in reader:
-            venue = {
-                "venue": row["venue"],
-                "visitor_flow": int(row["visitor_flow"]),
-                "food_supply_kg": float(row["food_supply_kg"]),
-                "waste_rate": float(row["waste_rate"]),
-                "waste_kg": float(row["waste_kg"]),
-                "x": float(row["x"]),
-                "y": float(row["y"])
-            }
-            venues.append(venue)
+        missing = [name for name in REQUIRED_COLUMNS if name not in (reader.fieldnames or [])]
+        if missing:
+            raise ValueError(f"venues.csv is missing column(s): {', '.join(missing)}")
 
-    return venues
+        for row in reader:
+            line_number = reader.line_num
+            name = (row["venue"] or "").strip()
+            if not name:
+                raise ValueError(f"venues.csv line {line_number}: 'venue' is empty")
+            if any(venue["venue"] == name for venue in venues):
+                raise ValueError(f"venues.csv line {line_number}: duplicate venue '{name}'")
+
+            food_supply_kg = parse_number(row, "food_supply_kg", line_number, minimum=0)
+            waste_rate = parse_number(row, "waste_rate", line_number, minimum=0, maximum=1)
+            if (row.get("measured_waste_kg") or "").strip():
+                waste_kg = parse_number(row, "measured_waste_kg", line_number, minimum=0)
+                waste_source = "measured"
+            else:
+                waste_kg = food_supply_kg * waste_rate
+                waste_source = "estimated"
+
+            venues.append({
+                "venue": name,
+                "visitor_flow": int(parse_number(row, "visitor_flow", line_number, minimum=0)),
+                "food_supply_kg": food_supply_kg,
+                "waste_rate": waste_rate,
+                "waste_kg": waste_kg,
+                "waste_source": waste_source,
+                "x": parse_number(row, "x", line_number),
+                "y": parse_number(row, "y", line_number)
+            })
+
+    if not any(venue["venue"] == TREATMENT_CENTRE for venue in venues):
+        raise ValueError(f"venues.csv needs one row named '{TREATMENT_CENTRE}'")
+    if len(venues) < 2:
+        raise ValueError("venues.csv needs at least one venue besides the treatment centre")
+
+    # Stable sort: moves the treatment centre to index 0, keeps all other rows in order.
+    return sorted(venues, key=lambda venue: venue["venue"] != TREATMENT_CENTRE)
+
+
+def build_baseline_route(venues):
+    """Visit every venue in file order, starting and ending at the treatment centre."""
+    return list(range(len(venues))) + [0]
 
 
 def calculate_distance(venue_a, venue_b):
@@ -80,7 +144,7 @@ def calculate_total_waste(venues):
     total_waste = 0.0
 
     for venue in venues:
-        if venue["venue"] != "Treatment Centre":
+        if venue["venue"] != TREATMENT_CENTRE:
             total_waste += venue["waste_kg"]
 
     return total_waste
@@ -100,11 +164,16 @@ def calculate_route_distance(route, distance_matrix):
     return total_distance
 
 
-def calculate_emissions(distance_km, emission_factor):
+def calculate_energy_use(distance_km, vehicle):
+    """Calculate energy used on a route, in litres or kWh."""
+    return distance_km * vehicle["energy_use_per_100_km"] / 100
+
+
+def calculate_emissions(distance_km, vehicle):
     """
-    Calculate carbon emissions.
+    Calculate carbon emissions from the energy used, in kg CO2e.
     """
-    return distance_km * emission_factor
+    return calculate_energy_use(distance_km, vehicle) * vehicle["emission_factor_kg_co2e_per_unit"]
 
 
 def calculate_operating_costs(distance_km, total_waste_kg, vehicle_type, config):
@@ -112,7 +181,7 @@ def calculate_operating_costs(distance_km, total_waste_kg, vehicle_type, config)
     vehicle = config["vehicles"][vehicle_type]
     cost = config["costs"]
 
-    energy_units = distance_km * vehicle["energy_use_per_100_km"] / 100
+    energy_units = calculate_energy_use(distance_km, vehicle)
     energy_cost = energy_units * vehicle["energy_price_per_unit_gbp"]
     labour_hours = distance_km / cost["average_speed_kmh"]
     labour_cost = labour_hours * cost["labour_cost_per_hour_gbp"]
@@ -148,8 +217,8 @@ def write_baseline_report(output_path, distance_km, total_waste_kg, emissions, c
     rows = [
         ("route_distance", distance_km, "km"),
         ("collected_food_waste", total_waste_kg, "kg"),
-        ("diesel_emissions", emissions["diesel"], "kg CO2"),
-        ("electric_emissions", emissions["electric"], "kg CO2"),
+        ("diesel_emissions", emissions["diesel"], "kg CO2e"),
+        ("electric_emissions", emissions["electric"], "kg CO2e"),
         ("diesel_energy_cost", costs["diesel"]["energy_cost_gbp"], "GBP/trip"),
         ("diesel_labour_cost", costs["diesel"]["labour_cost_gbp"], "GBP/trip"),
         ("diesel_vehicle_cost", costs["diesel"]["fixed_vehicle_cost_gbp"], "GBP/trip"),
@@ -298,8 +367,8 @@ def print_route_results(
     print(route_to_text(venues, route))
     print("-" * 80)
     print(f"Total route distance:       {total_distance:.2f} km")
-    print(f"Diesel vehicle emissions:   {diesel_emissions:.2f} kg CO2")
-    print(f"Electric vehicle emissions: {ev_emissions:.2f} kg CO2")
+    print(f"Diesel vehicle emissions:   {diesel_emissions:.2f} kg CO2e")
+    print(f"Electric vehicle emissions: {ev_emissions:.2f} kg CO2e")
     print("-" * 80)
 
 
@@ -328,12 +397,12 @@ def print_comparison(
     print(f"Optimised distance:         {optimal_distance:.2f} km")
     print(f"Distance reduction:         {distance_reduction:.2f}%")
     print("-" * 80)
-    print(f"Baseline diesel emissions:  {baseline_diesel_emissions:.2f} kg CO2")
-    print(f"Optimised diesel emissions: {optimal_diesel_emissions:.2f} kg CO2")
+    print(f"Baseline diesel emissions:  {baseline_diesel_emissions:.2f} kg CO2e")
+    print(f"Optimised diesel emissions: {optimal_diesel_emissions:.2f} kg CO2e")
     print(f"Diesel emission reduction:  {diesel_emission_reduction:.2f}%")
     print("-" * 80)
-    print(f"Baseline EV emissions:      {baseline_ev_emissions:.2f} kg CO2")
-    print(f"Optimised EV emissions:     {optimal_ev_emissions:.2f} kg CO2")
+    print(f"Baseline EV emissions:      {baseline_ev_emissions:.2f} kg CO2e")
+    print(f"Optimised EV emissions:     {optimal_ev_emissions:.2f} kg CO2e")
     print(f"EV emission reduction:      {ev_emission_reduction:.2f}%")
     print("-" * 80)
 
@@ -421,7 +490,7 @@ def plot_emissions_comparison(
 
     plt.title("Carbon Emissions Comparison")
     plt.xlabel("Scenario")
-    plt.ylabel("Carbon emissions, kg CO2")
+    plt.ylabel("Carbon emissions, kg CO2e")
 
     for i, value in enumerate(values):
         plt.text(
@@ -496,37 +565,40 @@ def main():
         return
 
     config = read_config(config_path)
-    venues = read_venues(csv_path)
+    try:
+        venues = read_venues(csv_path)
+    except ValueError as error:
+        raise SystemExit(f"Error: {error}")
     distance_matrix = build_distance_matrix(venues)
 
     total_waste = calculate_total_waste(venues)
 
-    diesel_emission_factor = config["vehicles"]["diesel"]["emission_factor_kg_per_km"]
-    ev_emission_factor = config["vehicles"]["electric"]["emission_factor_kg_per_km"]
+    diesel_vehicle = config["vehicles"]["diesel"]
+    ev_vehicle = config["vehicles"]["electric"]
 
-    baseline_route = [0, 1, 2, 3, 4, 5, 0]
+    baseline_route = build_baseline_route(venues)
     baseline_distance = calculate_route_distance(baseline_route, distance_matrix)
 
     baseline_diesel_emissions = calculate_emissions(
         baseline_distance,
-        diesel_emission_factor
+        diesel_vehicle
     )
 
     baseline_ev_emissions = calculate_emissions(
         baseline_distance,
-        ev_emission_factor
+        ev_vehicle
     )
 
     optimal_route, optimal_distance = find_optimal_route(venues, distance_matrix)
 
     optimal_diesel_emissions = calculate_emissions(
         optimal_distance,
-        diesel_emission_factor
+        diesel_vehicle
     )
 
     optimal_ev_emissions = calculate_emissions(
         optimal_distance,
-        ev_emission_factor
+        ev_vehicle
     )
 
     baseline_costs = {

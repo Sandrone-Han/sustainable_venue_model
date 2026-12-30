@@ -63,14 +63,23 @@ sustainable_venue_model
 ├── main.py
 ├── README.md
 ├── requirements.txt
+├── config.json
 │
 ├── data
-│   └── venues.csv
+│   ├── venues.csv
+│   └── parameter_sources.csv
+│
+├── tests
+│   ├── test_costs.py
+│   └── test_inputs.py
 │
 └── outputs
+    ├── baseline_metrics.csv
     ├── baseline_route_map.png
-    ├── optimised_route_map.png
-    └── emissions_comparison.png
+    ├── cost_comparison.csv
+    ├── cost_comparison.png
+    ├── emissions_comparison.png
+    └── optimised_route_map.png
 ```
 
 ### File Description
@@ -107,20 +116,20 @@ The CSV file contains the following columns:
 | `visitor_flow`   | Estimated number of visitors.         |
 | `food_supply_kg` | Estimated food supply in kilograms.   |
 | `waste_rate`     | Assumed food waste rate.              |
-| `waste_kg`       | Estimated food waste in kilograms.    |
+| `measured_waste_kg` | Optional measured food waste. When filled in, it replaces the estimate. |
 | `x`              | Simplified x-coordinate of the venue. |
 | `y`              | Simplified y-coordinate of the venue. |
 
 The current input dataset is:
 
 ```csv
-venue,visitor_flow,food_supply_kg,waste_rate,waste_kg,x,y
-Treatment Centre,0,0,0,0,0,0
-Birmingham Arena,8000,3000,0.20,600,2,5
-Symphony Hall,3000,1200,0.20,240,3,4
-Edgbaston Stadium,15000,6000,0.20,1200,6,2
-NEC Birmingham,20000,8000,0.20,1600,10,7
-University Venue,5000,2000,0.20,400,5,1
+venue,visitor_flow,food_supply_kg,waste_rate,measured_waste_kg,x,y
+Treatment Centre,0,0,0,,0,0
+Birmingham Arena,8000,3000,0.20,,2,5
+Symphony Hall,3000,1200,0.20,,3,4
+Edgbaston Stadium,15000,6000,0.20,,6,2
+NEC Birmingham,20000,8000,0.20,,10,7
+University Venue,5000,2000,0.20,,5,1
 ```
 
 ---
@@ -142,6 +151,9 @@ Food waste = food supply × waste rate
 ```
 
 In this project, the waste rate is assumed to be 20 percent for all venues.
+The program calculates the waste each time it runs, so changing `waste_rate`
+changes the result. If `measured_waste_kg` is filled in for a venue, the
+measured value is used instead.
 
 ### 7.3 Route Structure
 
@@ -158,14 +170,18 @@ The current version focuses on route distance and carbon emissions. Vehicle capa
 
 ### 7.5 Carbon Emission Factors
 
-The model uses the following assumed emission factors:
+Emissions are calculated from the energy the vehicle uses, so energy cost and
+emissions always rest on the same consumption figure:
 
-```text
-Diesel vehicle: 0.25 kg CO2 per km
-Electric vehicle: 0.08 kg CO2 per km
-```
+| Vehicle | Energy use | Emission factor | Result |
+| --- | --- | --- | --- |
+| Diesel | 18 litres/100 km | 2.58354 kg CO2e/litre | 0.465 kg CO2e/km |
+| Electric | 57 kWh/100 km | 0.14399 kg CO2e/kWh | 0.082 kg CO2e/km |
 
-These values are used for demonstration and comparative analysis.
+Both rows describe a 7.5 tonne rigid truck. Factors cover fuel burned and
+electricity supplied, not fuel production or vehicle manufacture. The source and
+status (cited, derived or assumed) of every value in `config.json` is listed in
+`data/parameter_sources.csv`, and a test checks that the two files agree.
 
 ---
 
@@ -213,7 +229,8 @@ distance(Treatment Centre, Venue A)
 Carbon emissions are calculated using:
 
 ```text
-carbon emissions = total route distance × emission factor
+energy used = total route distance × energy use per 100 km / 100
+carbon emissions = energy used × emission factor per litre or kWh
 ```
 
 The model calculates emissions for both diesel and electric vehicle scenarios.
@@ -250,7 +267,7 @@ For larger datasets, this method can be replaced by a genetic algorithm or a veh
 
 ## 10. Baseline Route
 
-The baseline route is manually defined as:
+The baseline route visits the venues in the order they appear in `data/venues.csv`:
 
 ```text
 Treatment Centre
@@ -429,15 +446,29 @@ py -m unittest discover -s tests
 ```
 
 Using the demonstration assumptions, route optimisation saves approximately
-GBP 2.10 per diesel collection trip (0.59%) or GBP 1.62 per electric collection
-trip (0.46%). The small total percentage occurs because treatment cost is the
+GBP 2.10 per diesel collection trip (0.59%) or GBP 1.77 per electric collection
+trip (0.50%). The small total percentage occurs because treatment cost is the
 largest component and is unchanged by route order alone.
 
-The `requirements.txt` file should contain:
+---
 
-```text
-matplotlib
-```
+## Stage 1 update: parameters and inputs
+
+* Food waste is calculated from supply and waste rate, or taken from `measured_waste_kg`.
+* Emissions are calculated from energy use with UK government 2026 factors.
+* Electric consumption is raised from 32 to 57 kWh/100 km, based on a 7.49 tonne truck data sheet.
+* The baseline follows the file order, so a new venue enters both routes.
+* Wrong or missing input stops the program with the line and column to fix.
+
+| Optimised route, per trip | Before | After |
+| --- | --- | --- |
+| Diesel emissions | 6.83 kg CO2 | 12.71 kg CO2e |
+| Electric emissions | 2.19 kg CO2 | 2.24 kg CO2e |
+| Diesel total cost | GBP 352.02 | GBP 352.02 |
+| Electric total cost | GBP 351.59 | GBP 353.29 |
+
+Route distance is unchanged (29.72 km baseline, 27.33 km optimised). The Word
+reports still show the earlier figures and will be updated in stage 5.
 
 ---
 
@@ -527,7 +558,8 @@ The current model has several limitations:
 4. Vehicle capacity constraints are not included.
 5. Collection time windows are not included.
 6. Food waste generation is estimated using a fixed waste rate.
-7. Emission factors are assumed for demonstration purposes.
+7. Prices, vehicle fixed costs, speed, labour and treatment cost are demonstration assumptions.
+8. Energy use does not change with the load, and charging losses are not included.
 
 These limitations are acceptable for an initial project demo, but they should be acknowledged in the final presentation or report.
 

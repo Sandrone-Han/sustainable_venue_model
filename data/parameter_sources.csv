@@ -1,0 +1,12 @@
+parameter,value,unit,status,year,source,url
+vehicles.diesel.energy_use_per_100_km,18.0,litre/100 km,derived,2025,"Consistent with the UK government factor for an empty 3.5-7.5 t rigid truck (0.74251 kg CO2e/mile, about 18 litres/100 km). A loaded truck uses more.",https://www.climatiq.io/data/emission-factor/43d1bf33-c357-4d97-8e48-ca420eef7c11
+vehicles.diesel.energy_price_per_unit_gbp,1.55,GBP/litre,assumed,,Demonstration value. To be replaced in stage 3.,
+vehicles.diesel.emission_factor_kg_co2e_per_unit,2.58354,kg CO2e/litre,cited,2026,"UK government conversion factors 2026, diesel (average biofuel blend), fuel use only. Read from a third-party copy; check against the official spreadsheet before publication.",https://greencalculus.com/data/defra-emission-factors/
+vehicles.diesel.fixed_cost_per_trip_gbp,25.0,GBP/trip,assumed,,Demonstration value. To be replaced in stage 3.,
+vehicles.electric.energy_use_per_100_km,57.0,kWh/100 km,derived,2024,"FUSO eCanter 7.49 t data sheet: usable battery divided by rated range at 50% payload gives 56 (78 kWh, 140 km) to 58 (116 kWh, 200 km). Charging losses not included.",https://www.fuso-trucks.com/wp-content/uploads/sites/2/2024/10/EN_eCANTER_749T_TECHNICAL-DATA-SHEETS.pdf
+vehicles.electric.energy_price_per_unit_gbp,0.25,GBP/kWh,assumed,,Demonstration value. To be replaced in stage 3.,
+vehicles.electric.emission_factor_kg_co2e_per_unit,0.14399,kg CO2e/kWh,cited,2026,"UK government conversion factors 2026: generation 0.131 plus grid losses 0.01299. Third-party copy; agrees with 0.14396 for electricity consumed in the official methodology report, Table 9.",https://assets.publishing.service.gov.uk/media/6a2940543b15d05a7ce3202e/2026-GHG-conversion-factors-methodology-report.pdf
+vehicles.electric.fixed_cost_per_trip_gbp,30.0,GBP/trip,assumed,,Demonstration value. To be replaced in stage 3.,
+costs.average_speed_kmh,30.0,km/h,assumed,,Demonstration value. To be replaced in stage 3.,
+costs.labour_cost_per_hour_gbp,18.0,GBP/hour,assumed,,Demonstration value. To be replaced in stage 3.,
+costs.waste_treatment_per_tonne_gbp,75.0,GBP/tonne,assumed,,Demonstration value. To be replaced in stage 3.,
